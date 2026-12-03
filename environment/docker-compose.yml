@@ -1,0 +1,103 @@
+# A separate copy of RenewEase used only for tests. It has its own database and ports, sends no real
+# email, and talks to a fake Razorpay server. All credentials below are dummy values for this copy.
+name: renewease-e2e
+
+services:
+  certs:
+    image: eclipse-temurin:21-jre-alpine
+    volumes:
+      - certs:/certs
+      - ./make-certs.sh:/make-certs.sh:ro
+    command: ["sh", "/make-certs.sh"]
+
+  fake-razorpay:
+    image: node:20-alpine
+    depends_on:
+      certs:
+        condition: service_completed_successfully
+    volumes:
+      - certs:/certs:ro
+      - ./fake-razorpay.js:/fake-razorpay.js:ro
+    command: ["node", "/fake-razorpay.js"]
+    networks:
+      default:
+        aliases:
+          - api.razorpay.com
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: renewease_e2e
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: e2e-password
+    ports:
+      - "127.0.0.1:15432:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d renewease_e2e"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  backend:
+    build:
+      context: ${RENEWEASE_PATH:-../../RenewEase}/backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+      fake-razorpay:
+        condition: service_started
+    volumes:
+      - certs:/certs:ro
+    environment:
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: renewease_e2e
+      DB_USERNAME: postgres
+      DB_PASSWORD: e2e-password
+      JWT_SECRET_KEY: e2e-only-jwt-key-e2e-only-jwt-key-e2e-only-jwt-key
+      APP_TIMEZONE: Asia/Kolkata
+      FRONTEND_BASE_URL: http://localhost:15173
+      CORS_ALLOWED_ORIGINS: http://localhost:15173
+      ADMIN_BOOTSTRAP_USERNAME: e2eadmin
+      ADMIN_BOOTSTRAP_EMAIL: admin@e2e.test
+      ADMIN_BOOTSTRAP_PASSWORD: Admin-e2e-123
+      # No mail server: emails are never delivered
+      MAIL_HOST: 127.0.0.1
+      MAIL_PORT: 1
+      MANAGEMENT_HEALTH_MAIL_ENABLED: "false"
+      # "-" turns the daily jobs off, so only the tests trigger them
+      REMINDER_CRON: "-"
+      INVOICE_GENERATION_CRON: "-"
+      POLICY_LIFECYCLE_CRON: "-"
+      RAZORPAY_KEY_ID: rzp_test_e2e
+      RAZORPAY_KEY_SECRET: e2e-razorpay-key
+      RECEIPT_STORAGE_PROVIDER: local
+      RECEIPT_LOCAL_DIR: /app/storage/receipts
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8080/actuator/health || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  frontend:
+    build:
+      context: ${RENEWEASE_PATH:-../../RenewEase}/frontend
+      args:
+        VITE_API_BASE_URL: /api/v1
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:15173:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/ || exit 1"]
+      interval: 3s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  certs:

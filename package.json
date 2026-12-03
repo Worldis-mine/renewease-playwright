@@ -1,0 +1,23 @@
+{
+  "name": "renewease-playwright",
+  "version": "1.0.0",
+  "private": true,
+  "description": "End-to-end tests for RenewEase",
+  "scripts": {
+    "app:start": "docker compose -f environment/docker-compose.yml up --build --wait",
+    "app:stop": "docker compose -f environment/docker-compose.yml down -v",
+    "app:logs": "docker compose -f environment/docker-compose.yml logs backend",
+    "test": "playwright test",
+    "test:headed": "playwright test --headed",
+    "test:ui": "playwright test --ui",
+    "report": "playwright show-report",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^22.20.7",
+    "@types/pg": "^8.23.1",
+    "pg": "^8.23.1",
+    "typescript": "^7.0.2"
+  }
+}
