@@ -14,7 +14,7 @@ Browser tests for RenewEase. They click through the real app (React, Spring Boot
 ```powershell
 npm.cmd install          # first time only
 npm.cmd run app:start    # builds and starts the test copy of the app (a few minutes the first time)
-npm.cmd test             # runs all tests, about 1-2 minutes
+npm.cmd test             # runs all tests, about 3 minutes
 npm.cmd run report       # opens the HTML report
 npm.cmd run app:stop     # stops the test copy and deletes its data
 ```
@@ -30,7 +30,7 @@ npm.cmd run test:ui                  # pick tests and step through them
 npx.cmd playwright test overdue      # one file only
 ```
 
-After you change the RenewEase code, run `npm run app:start` again so the tests use the new code.
+After you change the RenewEase code, run `npm.cmd run app:start` again so the tests use the new code.
 
 ## What is tested
 
@@ -40,27 +40,28 @@ After you change the RenewEase code, run `npm run app:start` again so the tests 
 | `payments.spec.ts` | 14 | Full and partial payment, officer check, PDF receipt | Window closed, payment already waiting, ₹1 | Failed payment, fake signature, rejection, wrong amounts, customer verifying, verifying twice |
 | `overdue.spec.ts` | 11 | Day 16: OVERDUE and 2% fee, then paid | Day 15, fee only once, part paid, slow officer, the exact second grace ends | No button for other roles, fee left unpaid, paid invoice |
 | `lapse.spec.ts` | 11 | Day 31: LAPSED, reinstated, paid, ACTIVE | Day 30, paid but not verified, part paid, lapses again | Only an admin can reinstate, reason needed, no payment or new invoice while lapsed |
-| `dashboard.spec.ts` | 12 | Collection rate, overdue amount, due this month, renewals by product, officer verifies | New customer sees zeros, unverified and part payments | Other customers' data, server error, 2 known bugs |
+| `dashboard.spec.ts` | 12 | Collection rate, overdue amount, due this month, renewals by product, officer verifies | New customer sees zeros, unverified and part payments | Other customers' data, server error |
+| `accounts.spec.ts` | 17 | Registration, password reset by email, profile, creating and editing users | Slow server, unknown email | Username taken, used or expired link, disabled user, roles |
+| `policies.spec.ts` | 18 | Create (all 4 frequencies), edit, search, CSV import | Uneven installments, template import | Duplicate number, wrong dates, bad CSV rows, other roles |
+| `reminders.spec.ts` | 8 | Emails 30, 15 and 7 days before renewal, email log | Sent only once, 31 days is too early | Other customers' reminders |
+| `records.spec.ts` | 10 | Every page opens for every role, due invoices, receipts, Razorpay webhook, audit trail | Same webhook or invoice twice | Fake webhook, other customers' receipts, roles |
 
 ## How it works
 
 - **Separate copy of the app.** `environment/docker-compose.yml` starts it on http://localhost:15173 with its own empty
-  database. Your normal app and its data are not touched, and no emails are delivered.
+  database. Your normal app and its data are not touched.
+- **Fake mailbox.** Emails go to a small local mail server, so tests can read them. Nothing is sent to real people.
 - **Fake Razorpay.** The payment window is replaced by a small one with buttons (success, failure, close, tampered), and
   Razorpay's "create order" API by a small local server. Our own page, API and signature check are real. The tests do not
   check Razorpay itself, so try one payment by hand in Razorpay test mode as well.
 - **Moving time.** A test creates a policy that was due 16 or 31 days ago and then runs the daily check. Where it needs an
   older payment or lapse date, it changes that date in the test database.
+- **Reminder job.** `reminders.spec.ts` starts a second backend that runs the daily reminder job every 2 seconds, and
+  removes it afterwards.
 - **Own data.** Every test creates its own customer. Tests run one at a time because the daily check and the admin
   dashboard cover all customers.
 - The passwords in this repository are dummy values for the test copy only.
 
-## Known bugs in the app
+## Not tested
 
-Two dashboard tests are marked `test.fail()`. They describe the correct behaviour and count as passed while the bug exists.
-When the bug is fixed, Playwright reports "Expected to fail, but passed": then delete the `test.fail()` line.
-
-1. The invoice list on the dashboards shows the status `UNKNOWN` instead of, for example, `DUE`.
-2. The same list shows `+₹1.00 late fee` instead of the real fee.
-
-Both are in `frontend/src/components/dashboard/DashboardWidgets.jsx`.
+Real Razorpay, real email delivery, receipts stored in AWS S3, the AWS deployment, and phone-size screens.

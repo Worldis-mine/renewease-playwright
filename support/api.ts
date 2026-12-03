@@ -37,7 +37,7 @@ export const asAdmin = () => (adminSession ??= login(ADMIN.username, ADMIN.passw
 export const asOfficer = () => (officerSession ??= login(OFFICER.username, OFFICER.password, 'BILLING_OFFICER'));
 
 let counter = 0;
-const uniqueNumber = () => `${Date.now()}${counter++}`;
+export const uniqueNumber = () => `${Date.now()}${counter++}`;
 
 export async function createCustomer(): Promise<Customer> {
   const n = uniqueNumber();

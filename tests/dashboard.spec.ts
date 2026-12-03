@@ -165,20 +165,19 @@ test('Dashboard: shows an error message when the server fails', async ({ adminPa
   await expect(page.getByText('Server is down')).toBeVisible();
 });
 
-// test.fail() means: we know this is broken. When the app is fixed, the test reports it so this line can be removed.
-test.describe('Dashboard: known bugs in the app', () => {
-  test('invoice list shows the invoice status', async ({ customerPage: page, customer }) => {
-    test.fail(true, 'DashboardWidgets.jsx passes value= instead of status= to StatusBadge, so it shows UNKNOWN');
+test.describe('Dashboard: invoice list', () => {
+  test('shows the invoice status', async ({ customerPage: page, customer }) => {
     const { policyNumber } = await createPolicy(customer);
     await page.goto('/customer/dashboard');
-    await expect(page.getByRole('row').filter({ hasText: policyNumber })).toContainText('DUE', { timeout: 3000 });
+    await expect(page.getByRole('row').filter({ hasText: policyNumber })).toContainText('DUE');
   });
 
-  test('invoice list shows the late fee amount', async ({ customerPage: page, customer }) => {
-    test.fail(true, 'DashboardWidgets.jsx shows the yes/no field lateFeeApplied as money: "+₹1.00 late fee"');
+  test('shows the late fee amount', async ({ customerPage: page, customer }) => {
     const { policyNumber } = await createPolicy(customer, -16);
     await runDailyCheck();
     await page.goto('/customer/dashboard');
-    await expect(page.getByRole('row').filter({ hasText: policyNumber })).toContainText('+₹200.00 late fee', { timeout: 3000 });
+    const row = page.getByRole('row').filter({ hasText: policyNumber });
+    await expect(row).toContainText('OVERDUE');
+    await expect(row).toContainText(`Includes ${money(200)} late fee`);
   });
 });

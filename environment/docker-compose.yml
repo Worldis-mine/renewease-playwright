@@ -1,5 +1,5 @@
-# A separate copy of RenewEase used only for tests. It has its own database and ports, sends no real
-# email, and talks to a fake Razorpay server. All credentials below are dummy values for this copy.
+# A separate copy of RenewEase used only for tests. It has its own database and ports, and talks
+# to a fake mail server and a fake Razorpay server. All credentials below are dummy values for this copy.
 name: renewease-e2e
 
 services:
@@ -24,6 +24,14 @@ services:
         aliases:
           - api.razorpay.com
 
+  fake-mail:
+    image: node:20-alpine
+    volumes:
+      - ./fake-mail.js:/fake-mail.js:ro
+    command: ["node", "/fake-mail.js"]
+    ports:
+      - "127.0.0.1:18025:8025"
+
   postgres:
     image: postgres:16-alpine
     environment:
@@ -40,7 +48,8 @@ services:
       timeout: 5s
       retries: 20
 
-  backend:
+  backend: &backend
+    image: renewease-e2e-backend
     build:
       context: ${RENEWEASE_PATH:-../../RenewEase}/backend
     depends_on:
@@ -48,9 +57,11 @@ services:
         condition: service_healthy
       fake-razorpay:
         condition: service_started
+      fake-mail:
+        condition: service_started
     volumes:
       - certs:/certs:ro
-    environment:
+    environment: &backend-environment
       JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit
       DB_HOST: postgres
       DB_PORT: 5432
@@ -64,16 +75,17 @@ services:
       ADMIN_BOOTSTRAP_USERNAME: e2eadmin
       ADMIN_BOOTSTRAP_EMAIL: admin@e2e.test
       ADMIN_BOOTSTRAP_PASSWORD: Admin-e2e-123
-      # No mail server: emails are never delivered
-      MAIL_HOST: 127.0.0.1
-      MAIL_PORT: 1
-      MANAGEMENT_HEALTH_MAIL_ENABLED: "false"
+      MAIL_HOST: fake-mail
+      MAIL_PORT: 2525
+      MAIL_SMTP_AUTH: "false"
+      MAIL_SMTP_STARTTLS: "false"
       # "-" turns the daily jobs off, so only the tests trigger them
       REMINDER_CRON: "-"
       INVOICE_GENERATION_CRON: "-"
       POLICY_LIFECYCLE_CRON: "-"
       RAZORPAY_KEY_ID: rzp_test_e2e
       RAZORPAY_KEY_SECRET: e2e-razorpay-key
+      RAZORPAY_WEBHOOK_SECRET: e2e-webhook-key
       RECEIPT_STORAGE_PROVIDER: local
       RECEIPT_LOCAL_DIR: /app/storage/receipts
     healthcheck:
@@ -82,6 +94,14 @@ services:
       timeout: 5s
       retries: 30
       start_period: 20s
+
+  # Same backend, but it runs the reminder job every 2 seconds. Only reminders.spec.ts starts it.
+  reminder-job:
+    <<: *backend
+    profiles: ["reminders"]
+    environment:
+      <<: *backend-environment
+      REMINDER_CRON: "*/2 * * * * *"
 
   frontend:
     build:
