@@ -12,19 +12,22 @@ Browser tests for RenewEase. They click through the real app (React, Spring Boot
 ## Run the tests
 
 ```powershell
-npm install          # first time only
-npm run app:start    # builds and starts the test copy of the app (a few minutes the first time)
-npm test             # runs all tests, about 1-2 minutes
-npm run report       # opens the HTML report
-npm run app:stop     # stops the test copy and deletes its data
+npm.cmd install          # first time only
+npm.cmd run app:start    # builds and starts the test copy of the app (a few minutes the first time)
+npm.cmd test             # runs all tests, about 1-2 minutes
+npm.cmd run report       # opens the HTML report
+npm.cmd run app:stop     # stops the test copy and deletes its data
 ```
+
+The commands use `npm.cmd` because Windows PowerShell often blocks plain `npm` ("running scripts is disabled"). On Mac or
+Linux, type `npm` and `npx` instead.
 
 Other ways to run:
 
 ```powershell
-npm run test:headed              # watch the browser
-npm run test:ui                  # pick tests and step through them
-npx playwright test overdue      # one file only
+npm.cmd run test:headed              # watch the browser
+npm.cmd run test:ui                  # pick tests and step through them
+npx.cmd playwright test overdue      # one file only
 ```
 
 After you change the RenewEase code, run `npm run app:start` again so the tests use the new code.
