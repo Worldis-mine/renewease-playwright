@@ -1,13 +1,14 @@
 import { Page } from '@playwright/test';
 import { asAdmin, asOfficer, createCustomer, createPolicy, Customer, request, runDailyCheck, uniqueNumber } from '../support/api';
 import { daysFromToday, money } from '../support/dates';
+import { query } from '../support/db';
 import { expect, status, test } from '../support/test';
 
 const newPolicyNumber = () => `POL-2026-${uniqueNumber()}`;
 
 type Form = { policyNumber: string; premium: string; frequency: string; months: string; start: string; renewal: string };
 
-async function fillPolicyForm(page: Page, customer: Customer, changes: Partial<Form> = {}) {
+async function fillPolicyForm(page: Page, customer: Customer, changes: Partial<Form> = {}, productId = 1) {
   const form: Form = {
     policyNumber: newPolicyNumber(),
     premium: '120000',
@@ -23,6 +24,7 @@ async function fillPolicyForm(page: Page, customer: Customer, changes: Partial<F
   const choice = page.locator('#customerId');
   await expect(choice.locator('option')).toHaveCount(2); // "Select a customer..." and this one
   await choice.selectOption(String(customer.id));
+  await page.locator('#productId').selectOption(String(productId));
   await page.locator('#premiumAmount').fill(form.premium);
   await page.locator('#paymentFrequency').selectOption(form.frequency);
   await page.locator('#durationMonths').fill(form.months);
@@ -151,7 +153,7 @@ test.describe('Policies: create and edit', () => {
 });
 
 test.describe('Policies: CSV import', () => {
-  const HEADER = 'policyNumber,customerEmail,policyType,premiumAmount,paymentFrequency,startDate,renewalDate';
+  const HEADER = 'policyNumber,customerEmail,policyType,premiumAmount,paymentFrequency,durationMonths,startDate,renewalDate';
 
   async function upload(page: Page, lines: string[], name = 'policies.csv') {
     await page.goto('/policies/upload');
@@ -163,7 +165,7 @@ test.describe('Policies: CSV import', () => {
 
   test('good rows are imported and bad rows are explained', async ({ officerPage: page, customer }) => {
     const [a, b] = [newPolicyNumber(), newPolicyNumber()];
-    const dates = '2026-01-01,2027-01-01';
+    const dates = '12,2026-01-01,2027-01-01';
     await upload(page, [
       HEADER,
       `${a},${customer.email},Life Insurance Policy,12000.00,YEARLY,${dates}`,
@@ -173,7 +175,7 @@ test.describe('Policies: CSV import', () => {
       `${newPolicyNumber()},${customer.email},Car Insurance,12000.00,YEARLY,${dates}`,
       `${newPolicyNumber()},${customer.email},Life Insurance Policy,-5,YEARLY,${dates}`,
       `${newPolicyNumber()},${customer.email},Life Insurance Policy,12000.00,WEEKLY,${dates}`,
-      `${newPolicyNumber()},${customer.email},Life Insurance Policy,12000.00,YEARLY,01/01/2026,2027-01-01`,
+      `${newPolicyNumber()},${customer.email},Life Insurance Policy,12000.00,YEARLY,12,01/01/2026,2027-01-01`,
       `BAD-1,${customer.email},Life Insurance Policy,12000.00,YEARLY,${dates}`,
     ]);
     await expect(summary(page, 'Total Rows')).toContainText('9');
@@ -192,6 +194,98 @@ test.describe('Policies: CSV import', () => {
     }
     const { data } = await request('GET', '/policies', customer);
     expect(data.content.map((p: any) => p.policyNumber).sort()).toEqual([a, b].sort());
+  });
+
+  // The form and the CSV must give the same policy: same details, installments, audit entry and first invoice
+  for (const [frequency, months, premium, productId, type] of [
+    ['MONTHLY', 12, '120000', 1, 'Life Insurance Policy'],
+    ['MONTHLY', 36, '100000', 2, 'Accidental Death & Dismemberment (AD&D) Policy'],
+    ['QUARTERLY', 24, '99999.99', 3, 'HOSPITAL_ACCIDENT'],
+    ['HALF_YEARLY', 18, '50000.50', 6, 'Pet Insurance Policy'],
+    ['YEARLY', 60, '1000000', 7, 'cyber insurance policy'],
+  ] as const) {
+    test(`same result as the form: ${frequency}, ${months} months`, async ({ officerPage: page, customer }) => {
+      const admin = await asAdmin();
+      const form = await fillPolicyForm(page, customer, { frequency, months: String(months), premium }, productId);
+      await expect(page.getByRole('heading', { name: form.policyNumber })).toBeVisible();
+      const formId = Number(page.url().split('/').pop());
+
+      const number = newPolicyNumber();
+      await upload(page, [HEADER, [number, customer.email, type, premium, frequency, months, form.start, form.renewal].join(',')]);
+      await expect(summary(page, 'Imported Successfully')).toContainText('1');
+      const csvId = (await request('GET', `/policies?search=${number}`, admin)).data.content[0].id;
+
+      // Everything except the things that are always different for two policies
+      const everything = async (id: number) => {
+        const policy = (await request('GET', `/policies/${id}`, admin)).data;
+        const installments = (await request('GET', `/policies/${id}/installments`, admin)).data;
+        const [audit] = await query(
+          "SELECT action, performed_by, new_value FROM audit_logs WHERE entity_name = 'POLICY' AND entity_id = $1",
+          [id]
+        );
+        audit.new_value = JSON.parse(audit.new_value); // so 50000.50 equals 50000.5
+        const invoice = (await request('POST', '/invoices/generate', admin, { policyId: id })).data;
+        const text = JSON.stringify({ policy, installments, audit, invoice }, (key, value) =>
+          /^(id|.*Id|.*At|invoiceNumber)$/.test(key) && !['customerId', 'productId'].includes(key) ? undefined : value
+        );
+        return JSON.parse(text.replaceAll(policy.policyNumber, 'POLICY'));
+      };
+      const fromCsv = await everything(csvId);
+      expect(fromCsv).toEqual(await everything(formId));
+      expect(fromCsv.policy).toMatchObject({ durationMonths: months, paymentFrequency: frequency, customerId: customer.id, productId });
+      expect(fromCsv.installments).toHaveLength(months / { MONTHLY: 1, QUARTERLY: 3, HALF_YEARLY: 6, YEARLY: 12 }[frequency]);
+      expect(fromCsv.audit.action).toBe('POLICY_CREATED');
+    });
+  }
+
+  test('the same wrong details are refused by the form and by the CSV', async ({ officerPage: page, customer }) => {
+    const good = { policyNumber: '', premiumAmount: '12000', paymentFrequency: 'YEARLY', durationMonths: '12', startDate: '2026-01-01', renewalDate: '2027-01-01' };
+    const wrong: Partial<typeof good>[] = [
+      { policyNumber: 'BAD-1' },
+      { policyNumber: ' ' },
+      { premiumAmount: '0' },
+      { premiumAmount: '10.555' },
+      { premiumAmount: '99999999999' },
+      { premiumAmount: '' },
+      { paymentFrequency: 'WEEKLY' },
+      { paymentFrequency: '' },
+      { durationMonths: '0' },
+      { durationMonths: '10' },
+      { durationMonths: '372' },
+      { durationMonths: 'abc' },
+      { startDate: '' },
+      { renewalDate: '' },
+      { startDate: '2026-02-30' },
+      { renewalDate: '2026-01-01' },
+    ];
+    const rows = wrong.map((change) => ({ ...good, policyNumber: newPolicyNumber(), ...change }));
+    for (const row of rows) {
+      const { status } = await request('POST', '/policies', await asOfficer(), { ...row, customerId: customer.id, productId: 1 });
+      expect(status, JSON.stringify(row)).toBe(400);
+    }
+    // The form always asks for the duration, so an empty one is refused here too
+    rows.push({ ...good, policyNumber: newPolicyNumber(), durationMonths: '' });
+    await upload(page, [
+      HEADER,
+      ...rows.map((r) => [r.policyNumber, customer.email, 'LIFE_INSURANCE', r.premiumAmount, r.paymentFrequency, r.durationMonths, r.startDate, r.renewalDate].join(',')),
+    ]);
+    await expect(summary(page, 'Failed Rows')).toContainText(String(rows.length));
+    await expect(summary(page, 'Imported Successfully')).toContainText('0');
+    await expect(page.getByText('durationMonths cannot exceed 360 months')).toBeVisible();
+    await expect(page.getByText("Missing required value for 'durationMonths'")).toBeVisible();
+    expect((await request('GET', '/policies', customer)).data.content).toHaveLength(0);
+  });
+
+  test('a file without the duration column is refused', async ({ officerPage: page, customer }) => {
+    await upload(page, [HEADER.replace('durationMonths,', ''), `${newPolicyNumber()},${customer.email},PET_INSURANCE,12000,YEARLY,2026-01-01,2027-01-01`]);
+    await expect(page.getByText(/Missing required CSV columns: durationMonths/)).toBeVisible();
+  });
+
+  test('a broken file is refused and nothing is imported', async ({ officerPage: page, customer }) => {
+    const row = () => `${newPolicyNumber()},${customer.email},PET_INSURANCE,12000,YEARLY,12,2026-01-01,2027-01-01`;
+    await upload(page, [HEADER, row(), `"${row()}`]);
+    await expect(page.getByText(/Unable to parse CSV file/)).toBeVisible();
+    expect((await request('GET', '/policies', customer)).data.content).toHaveLength(0);
   });
 
   test('a missing column is reported', async ({ officerPage: page }) => {
