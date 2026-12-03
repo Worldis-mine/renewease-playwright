@@ -82,6 +82,20 @@ test.describe('Renewal reminders', () => {
     await expect(row).toContainText('SENT');
   });
 
+  test('a reminder that fails is sent again and then shows SENT', async ({ openAs }) => {
+    // The first email to a new customer is the invoice email, so 2 refusals hit the invoice or the reminder
+    const customer = await createCustomer('fail-2-');
+    const page = await openAs(customer);
+    const { policyNumber } = await createPolicy(customer, 7);
+    await waitForEmail(customer.email, REMINDER);
+    await page.goto('/reminders');
+    await expect(async () => {
+      await page.reload();
+      await expect(page.getByRole('row').filter({ hasText: policyNumber })).toContainText('SENT', { timeout: 2000 });
+    }).toPass();
+    expect(await reminderEmails(customer.email)).toHaveLength(1);
+  });
+
   test('the date in the email is right', async ({ customer }) => {
     await createPolicy(customer, 15);
     const { body } = await waitForEmail(customer.email, REMINDER);

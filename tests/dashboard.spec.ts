@@ -113,6 +113,42 @@ test.describe('Dashboard: billing officer', () => {
     expect((await getInvoice(invoiceId)).status).toBe('PAID');
   });
 
+  test('officer rejects a payment from the dashboard', async ({ officerPage: page, customer, customerPage }) => {
+    const { invoiceId } = await createPolicy(customer);
+    await pay(customer, invoiceId, 10000);
+    await page.goto('/officer/dashboard');
+    const waiting = await cardValue(page, 'Verification Queue');
+    const collected = (await collection(page)).collected;
+    const row = page.getByRole('row').filter({ hasText: customer.fullName }).filter({ has: page.getByRole('button', { name: 'Reject' }) });
+    const reason = page.getByPlaceholder(/^e.g., Duplicate transaction/);
+    const confirm = page.getByRole('button', { name: 'Confirm Rejection' });
+
+    // Cancel changes nothing
+    await row.getByRole('button', { name: 'Reject' }).click();
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await expect(reason).toHaveCount(0);
+    await expect(row).toHaveCount(1);
+
+    // A reason is required
+    await row.getByRole('button', { name: 'Reject' }).click();
+    await confirm.click();
+    await expect(reason).toBeFocused();
+    await reason.fill('   ');
+    await confirm.click();
+    await expect(page.getByText('Please provide a reason for rejecting this payment.')).toBeVisible();
+
+    await reason.fill('Amount not in the bank');
+    await confirm.click();
+    await expect(page.getByText(/Payment PAY-\S+ rejected\./)).toBeVisible();
+    await expect(row).toHaveCount(0);
+    expect(await cardValue(page, 'Verification Queue')).toBe(waiting - 1);
+    expect((await collection(page)).collected).toBe(collected);
+
+    await customerPage.goto(`/invoices/${invoiceId}`);
+    await expect(customerPage.getByRole('row').filter({ hasText: 'Amount not in the bank' })).toContainText('REJECTED');
+    await expect(customerPage.getByRole('button', { name: `Pay Now (${money(10000)})` })).toBeEnabled();
+  });
+
   test('officer and admin see the same numbers', async ({ officerPage, adminPage, customer }) => {
     await createPolicy(customer, -16);
     await runDailyCheck();

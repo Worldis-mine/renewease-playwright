@@ -39,9 +39,10 @@ export const asOfficer = () => (officerSession ??= login(OFFICER.username, OFFIC
 let counter = 0;
 export const uniqueNumber = () => `${Date.now()}${counter++}`;
 
-export async function createCustomer(): Promise<Customer> {
+/** emailPrefix: "fail-2-" makes the fake mail server refuse the first 2 emails to this customer. */
+export async function createCustomer(emailPrefix = ''): Promise<Customer> {
   const n = uniqueNumber();
-  const account = { fullName: `Customer ${n}`, username: `cust${n}`, email: `cust${n}@e2e.test` };
+  const account = { fullName: `Customer ${n}`, username: `cust${n}`, email: `${emailPrefix}cust${n}@e2e.test` };
   await call('POST', '/auth/register', undefined, {
     ...account,
     password: CUSTOMER_PASSWORD,

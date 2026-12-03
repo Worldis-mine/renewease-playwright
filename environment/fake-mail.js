@@ -1,9 +1,20 @@
 // A small mail server that keeps every email in memory and never sends it on.
+// An address like fail-2-anna@e2e.test refuses the first 2 emails, to test sending again.
 // Port 2525 receives email (SMTP). Port 8025 lists it as JSON: /?to=someone@e2e.test
 const net = require('net');
 const http = require('http');
 
 const emails = [];
+const refused = new Map();
+
+function mustRefuse(command) {
+  const match = command.match(/^RCPT TO:<(fail-(\d+)-[^>]*)>/i);
+  if (!match) return false;
+  const count = refused.get(match[1]) || 0;
+  if (count >= Number(match[2])) return false;
+  refused.set(match[1], count + 1);
+  return true;
+}
 
 function readEmail(raw) {
   const [head, ...rest] = raw.split('\r\n\r\n');
@@ -45,6 +56,8 @@ net
         } else if (/^QUIT/i.test(text)) {
           reply('221 Bye');
           socket.end();
+        } else if (mustRefuse(text)) {
+          reply('550 Mailbox not available');
         } else {
           reply('250 OK');
         }

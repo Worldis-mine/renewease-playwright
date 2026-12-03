@@ -79,6 +79,9 @@ services:
       MAIL_PORT: 2525
       MAIL_SMTP_AUTH: "false"
       MAIL_SMTP_STARTTLS: "false"
+      # Try failed emails again after 2 seconds instead of 5 minutes
+      MAIL_RETRY_INTERVAL_MS: 2000
+      MAIL_RETRY_BACKOFF_SECONDS: 1
       # "-" turns the daily jobs off, so only the tests trigger them
       REMINDER_CRON: "-"
       INVOICE_GENERATION_CRON: "-"
@@ -102,6 +105,7 @@ services:
     environment:
       <<: *backend-environment
       REMINDER_CRON: "*/2 * * * * *"
+      MAIL_RETRY_INTERVAL_MS: 3600000 # the main backend does this
 
   frontend:
     build:

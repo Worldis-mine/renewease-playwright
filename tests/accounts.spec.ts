@@ -1,5 +1,6 @@
+import { createHash, randomUUID } from 'crypto';
 import { Page } from '@playwright/test';
-import { asAdmin, asOfficer, createCustomer, request, uniqueNumber } from '../support/api';
+import { asAdmin, asOfficer, createCustomer, Customer, request, uniqueNumber } from '../support/api';
 import { CUSTOMER_PASSWORD } from '../support/config';
 import { query } from '../support/db';
 import { waitForEmail } from '../support/mail';
@@ -121,6 +122,69 @@ test.describe('Forgotten password', () => {
 
   test('an unknown email gets the same answer', async ({ page }) => {
     await askForLink(page, 'nobody@e2e.test');
+  });
+});
+
+test.describe('Set Password page (activating an account)', () => {
+  // New accounts are active at once, so the test turns one into an account that still waits for activation
+  async function makeInactive(customer: Customer, validFor = '1 hour') {
+    const token = randomUUID();
+    await query(
+      `UPDATE users SET account_status = 'PENDING_ACTIVATION', password_hash = NULL, password_setup_token_hash = $1,
+       password_setup_expires_at = now() + $2::interval WHERE id = $3`,
+      [createHash('sha256').update(token).digest('hex'), validFor, customer.id]
+    );
+    return token;
+  }
+
+  async function activate(page: Page, token: string, password: string, repeated = password) {
+    await page.goto(`/set-password?token=${token}`);
+    await expect(page.getByRole('heading', { name: 'Activate Account & Set Password' })).toBeVisible();
+    await page.locator('#newPassword').fill(password);
+    await page.locator('#confirmPassword').fill(repeated);
+    await page.getByRole('button', { name: 'Set Password & Activate' }).click();
+  }
+
+  const statusOf = async (customer: Customer) =>
+    (await request('GET', `/users/customers/${customer.id}`, await asAdmin())).data.accountStatus;
+
+  test('customer cannot log in before, and can after setting a password', async ({ page, customer }) => {
+    const token = await makeInactive(customer);
+    await logInAsCustomer(page, customer.username, CUSTOMER_PASSWORD);
+    await expect(page.locator('.bg-rose-50')).toBeVisible();
+    await expect(page).toHaveURL('/login');
+
+    await activate(page, token, 'My-first-123');
+    await page.getByRole('link', { name: 'Proceed to Sign In' }).click();
+    expect(await statusOf(customer)).toBe('ACTIVE');
+    await logInAsCustomer(page, customer.username, 'My-first-123');
+    await expect(page).toHaveURL('/customer/dashboard');
+  });
+
+  test('a short or different second password is refused', async ({ page, customer }) => {
+    const token = await makeInactive(customer);
+    await activate(page, token, 'My-first-123', 'Something-else-1');
+    await expect(page.getByText('Passwords do not match.')).toBeVisible();
+    await activate(page, token, 'short');
+    await expect(page.getByRole('link', { name: 'Proceed to Sign In' })).toHaveCount(0);
+    expect((await request('POST', '/auth/set-password', undefined, { token, newPassword: 'short' })).status).toBe(400);
+    expect(await statusOf(customer)).toBe('PENDING_ACTIVATION');
+  });
+
+  test('a wrong, used or expired link is refused', async ({ page, customer }) => {
+    await activate(page, 'made-up', 'My-first-123');
+    await expect(page.getByText(/Invalid or already used/)).toBeVisible();
+
+    const expired = await makeInactive(customer, '-1 minute');
+    await activate(page, expired, 'My-first-123');
+    await expect(page.getByText(/expired/)).toBeVisible();
+    expect(await statusOf(customer)).toBe('PENDING_ACTIVATION');
+
+    const token = await makeInactive(customer);
+    await activate(page, token, 'My-first-123');
+    await expect(page.getByRole('link', { name: 'Proceed to Sign In' })).toBeVisible();
+    await activate(page, token, 'Second-try-123');
+    await expect(page.getByText(/Invalid or already used/)).toBeVisible();
   });
 });
 
